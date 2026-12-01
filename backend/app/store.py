@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 
 from app.seed import SEED_ROWS
+from app.periods import ensure_schema, migrate_exhibitions
 
 
 class Store:
@@ -26,9 +27,25 @@ class Store:
                     for name, rows in SEED_ROWS.items()
                 ],
             )
+            ensure_schema(db)
+            # 存量展期字符串在启动时就地迁移；迁移只增不改，原文字保留在
+            # 「展期起止原文」等快照字段中，部署后仍可逐条核对。
+            migrate_exhibitions(db)
 
     def connect(self):
-        return sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        return db
+
+    @contextmanager
+    def connection(self):
+        """复用当前写事务的连接，避免嵌套写锁死；没有事务时自开自提交。"""
+        active = self.active.get()
+        if active is not None:
+            yield active[0]
+            return
+        with closing(self.connect()) as db, db:
+            yield db
 
     @contextmanager
     def edit(self, module):
@@ -64,6 +81,9 @@ class Store:
             return self.read(db, module)
 
     def find(self, module, entry_id):
+        # 路由和「按原编号继续」入口都可能传数字字符串，这里统一成 id 比较。
+        if isinstance(entry_id, str) and entry_id.strip().isdigit():
+            entry_id = int(entry_id.strip())
         return next((row for row in self.rows(module) if row["id"] == entry_id), None)
 
     def cross_ref(self, module, field: str, value):

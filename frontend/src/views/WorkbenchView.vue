@@ -47,6 +47,19 @@
         <tr v-if="!rows.length"><td :colspan="meta.fields.length + (linkedStatusCol ? 3 : 2)" class="empty-state">暂无{{ meta.name }}数据，可先登记{{ meta.entity }}</td></tr>
       </tbody>
     </table></div>
+    <div v-if="showAction" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitAction">
+        <h3>{{ pendingAction }}：{{ pendingRow?.[meta.fields[0]] }}（{{ pendingRow?.登记编号 || pendingRow?.原编号 || pendingRow?.id }}）</h3>
+        <label v-for="field in actionFields" :key="field" class="create-field"><span>{{ field }}</span>
+          <input v-model="actionValues[field]" :data-testid="`action-field-${field}`" :placeholder="actionPlaceholder(field)" />
+        </label>
+        <p v-if="actionHint" class="page-desc">{{ actionHint }}</p>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="showAction = false">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit" :disabled="acting">{{ acting ? '提交中…' : '确认执行' }}</button>
+        </div>
+      </form>
+    </div>
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
@@ -138,7 +151,81 @@ function resetFilters() { filters.value = {}; void reload() }
 async function exportRows() { errorMessage.value = ''; try { await downloadEntries(meta.key, filters.value) } catch (error) { errorMessage.value = error instanceof Error ? error.message : '导出失败' } }
 function openCreate() { createValues.value = Object.fromEntries(meta.fields.map((field) => [field, ''])); errorMessage.value = ''; showCreate.value = true }
 async function submitCreate() { creating.value = true; errorMessage.value = ''; try { const result = await createEntry(meta.key, createValues.value); if (!result.ok) throw new Error(result.message); showCreate.value = false; await reload() } catch (error) { errorMessage.value = error instanceof Error ? error.message : '登记失败' } finally { creating.value = false } }
-async function runAction(action: string, row: EntryRow) { errorMessage.value = ''; try { const result = await applyAction(meta.key, Number(row.id), action); if (!result.ok) throw new Error(result.message); await reload() } catch (error) { errorMessage.value = error instanceof Error ? error.message : '操作失败' } }
+// 需要随动作提交额外字段的入口：借出凭展项编号与展期版本，还件凭借出编号，
+// 修订展期凭新的起止日期；其余动作直接执行。
+const ACTION_FIELDS: Record<string, Record<string, string[]>> = {
+  artifact: {
+    登记借出: ['exhibition_id', 'period_version', 'due_date', 'operator'],
+    登记还件: ['loan_id', 'returned_date'],
+  },
+  exhibition: {
+    修订展期: ['展期开始', '展期结束'],
+  },
+}
+const ACTION_HINTS: Record<string, Record<string, string>> = {
+  artifact: {
+    登记借出: '按展项的有效展期版本核对后再交接；同一作品不得出现两笔覆盖相同日期的借出。',
+    登记还件: '填写借出编号可精确登记；只有一笔借出中记录时可留空。',
+  },
+  exhibition: {
+    提交确认: '展期无法核验时会保留原文并等待修订，不会默认成可签出的档期。',
+    确认展览: '迟到回执或重启后都可用原编号继续确认；同一版本重复确认不会重复借出。',
+    修订展期: '修订会新增版本，原文字继续保留供核对。',
+  },
+}
+const showAction = ref(false)
+const acting = ref(false)
+const pendingAction = ref('')
+const pendingRow = ref<EntryRow | null>(null)
+const actionValues = ref<Record<string, string>>({})
+const actionFields = computed(() => ACTION_FIELDS[props.moduleKey]?.[pendingAction.value] ?? [])
+const actionHint = computed(() => ACTION_HINTS[props.moduleKey]?.[pendingAction.value] ?? '')
+function actionPlaceholder(field: string): string {
+  const map: Record<string, string> = {
+    exhibition_id: '展项编号，如 EXHI-0001',
+    period_version: '展期版本号，可留空取当前有效版本',
+    due_date: '应还日期，可留空',
+    operator: '经办人，可留空',
+    loan_id: '借出编号，可留空',
+    returned_date: '还件日期，可留空按今天',
+    展期开始: '如 2025-01-01',
+    展期结束: '如 2025-03-31',
+  }
+  return map[field] ?? ''
+}
+async function runAction(action: string, row: EntryRow) {
+  errorMessage.value = ''
+  const fields = ACTION_FIELDS[props.moduleKey]?.[action] ?? []
+  if (fields.length) {
+    pendingAction.value = action
+    pendingRow.value = row
+    actionValues.value = Object.fromEntries(fields.map((field) => [field, '']))
+    showAction.value = true
+    return
+  }
+  await dispatchAction(action, Number(row.id), {})
+}
+async function submitAction() {
+  if (!pendingRow.value) return
+  acting.value = true
+  try {
+    const cleaned = Object.fromEntries(
+      Object.entries(actionValues.value).filter(([, value]) => String(value).trim() !== ''),
+    )
+    await dispatchAction(pendingAction.value, Number(pendingRow.value.id), cleaned)
+    showAction.value = false
+  } finally {
+    acting.value = false
+  }
+}
+async function dispatchAction(action: string, id: number, values: Record<string, string>) {
+  errorMessage.value = ''
+  try {
+    const result = await applyAction(meta.key, id, action, values)
+    if (!result.ok) throw new Error(result.message)
+    await reload()
+  } catch (error) { errorMessage.value = error instanceof Error ? error.message : '操作失败' }
+}
 let requestNumber = 0
 async function reload() {
   const current = ++requestNumber; errorMessage.value = ''

@@ -39,7 +39,10 @@ class LineageService(BaseModuleService):
                 return None, [f"父谱系节点 {parent.get('师承关系', '')} 尚未确认"]
         return super()._create_entry(values)
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        entry_id = self.resolve(entry_id)
         with store.edit(self.MODULE):
             return self._run_action(entry_id, action)
 

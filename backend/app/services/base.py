@@ -15,6 +15,8 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    # 领域服务额外依赖的字段（如跨模块外键、展期版本字段），登记时一并写入。
+    EXTRA_FIELDS: list[str] = []
 
     def list_entries(
         self,
@@ -41,8 +43,14 @@ class BaseModuleService:
         start = (page - 1) * size
         return rows[start:start + size], total
 
-    def get_entry(self, entry_id: int) -> dict[str, Any] | None:
-        return store.find(self.MODULE, entry_id)
+    def get_entry(self, entry_id: Any) -> dict[str, Any] | None:
+        return store.find(self.MODULE, self.resolve(entry_id))
+
+    def resolve(self, identifier: Any) -> Any:
+        """路由参数是字符串；默认把纯数字还原成 id，模块可覆盖以支持编号。"""
+        if isinstance(identifier, str) and identifier.strip().isdigit():
+            return int(identifier.strip())
+        return identifier
 
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         with store.edit(self.MODULE):
@@ -58,17 +66,29 @@ class BaseModuleService:
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
         entry.update({field: values.get(field) for field in self.LIST_FIELDS})
+        for field in self.EXTRA_FIELDS:
+            if field in values:
+                entry[field] = values[field]
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: Any, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            entry = store.find(self.MODULE, entry_id)
+            if entry is not None:
+                entry["_values"] = dict(values or {})
+            try:
+                return self._run_action(entry_id, action)
+            finally:
+                if entry is not None:
+                    entry.pop("_values", None)
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(self, entry_id: Any, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"

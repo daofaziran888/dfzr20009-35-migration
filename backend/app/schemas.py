@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 登记借出/还件或修订展期时随动作一起提交的字段。
+    values: dict[str, Any] = Field(default_factory=dict)

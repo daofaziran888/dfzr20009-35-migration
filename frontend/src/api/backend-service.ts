@@ -1,4 +1,4 @@
-import { request } from './client'
+import { request, fetchJson } from './client'
 import { moduleMeta } from '@/data/modules'
 import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
 
@@ -36,14 +36,41 @@ export async function createEntry(
 
 export async function runAction(
   key: string,
-  id: number,
+  id: number | string,
   action: string,
+  values: Record<string, string> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
   return await response.json()
+}
+
+/** 切换中断后用原登记编号继续确认，不依赖内部自增 id。 */
+export async function runActionByCode(
+  key: string,
+  code: string,
+  action: string,
+  values: Record<string, string> = {},
+): Promise<ActionResult> {
+  const response = await request(`/api/${key}/by-code/${encodeURIComponent(code)}/actions`, {
+    method: 'POST',
+    body: JSON.stringify({ action, values }),
+  })
+  return await response.json()
+}
+
+export async function fetchHistory(key: string, id: number | string): Promise<Record<string, unknown>> {
+  return fetchJson<Record<string, unknown>>(`/api/${key}/${id}/history`)
+}
+
+export async function fetchPeriods(key: string, id: number | string): Promise<Record<string, unknown>> {
+  return fetchJson<Record<string, unknown>>(`/api/${key}/${id}/periods`)
+}
+
+export async function fetchLoans(key: string, id: number | string): Promise<Record<string, unknown>> {
+  return fetchJson<Record<string, unknown>>(`/api/${key}/${id}/loans`)
 }
 
 export async function downloadEntries(
